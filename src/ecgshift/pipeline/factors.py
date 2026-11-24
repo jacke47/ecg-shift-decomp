@@ -1,0 +1,96 @@
+"""The three switchable factors and the experiment design built from them.
+
+Acquisition (A)  off: resampled raw signal in mV.
+                 on : 1-45 Hz band-pass (cached) + per-lead z-score of each window.
+Labels (L)       off: Challenge labels as distributed; every group counts as annotated
+                      everywhere (absent = negative), the usual Challenge practice.
+                 on : PTB-XL fixes + per-subsource annotation masks (unannotated groups
+                      are excluded from the loss instead of counted as negatives).
+Population (P)   off: uniform sample weights.
+                 on : training records reweighted so the age x sex distribution matches
+                      the held-out target (uses target demographics only, no labels).
+
+Evaluation always uses the same label set for a given target, whatever the
+configuration: groups annotated by the target and by at least one training source,
+with at least `min_pos` positives in the target's test split. This keeps the gap
+comparable across the 8 configurations so Shapley shares are well defined.
+"""
+
+from __future__ import annotations
+
+import itertools
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from ..labels.ptbxl import FIXES, apply_fixes
+from ..labels.scored import ScoredClasses
+
+CODE15_GROUPS = {"IAVB", "CRBBB|RBBB", "CLBBB|LBBB", "SB", "STach", "AF"}
+
+
+@dataclass(frozen=True)
+class Config:
+    acquisition: bool
+    labels: bool
+    population: bool
+
+    @property
+    def name(self) -> str:
+        return "".join(c if on else "-" for c, on in zip("ALP", (self.acquisition, self.labels, self.population)))
+
+
+ALL_CONFIGS = tuple(Config(*bits) for bits in itertools.product([False, True], repeat=3))
+
+
+def annotation_mask(sc: ScoredClasses, subsources: pd.Series) -> np.ndarray:
+    """(N, n_groups) bool: which groups each record's subsource annotated."""
+    table = {s: sc.annotated(s) for s in sc.counts.columns}
+    code15 = np.array([a in CODE15_GROUPS for a in sc.abbrevs])
+    table["code15"] = code15
+    return np.stack([table[s] for s in subsources])
+
+
+def label_matrix(sc: ScoredClasses, dx: pd.Series) -> np.ndarray:
+    return np.stack([sc.encode(filter(None, s.split(","))) for s in dx]).astype(np.float32)
+
+
+def labels_for(df: pd.DataFrame, sc: ScoredClasses, labels_on: bool) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
+    """Return (filtered index, Y, train mask) under the label factor."""
+    if labels_on:
+        df = apply_fixes(df, FIXES)
+        mask = annotation_mask(sc, df["subsource"])
+    else:
+        mask = np.ones((len(df), sc.n), bool)
+        # CODE-15% only has six labels; never treat its other groups as negatives.
+        mask[(df["source"] == "code15").to_numpy()] = annotation_mask(sc, pd.Series(["code15"]))[0]
+    return df, label_matrix(sc, df["dx"]), mask
+
+
+def eval_groups(sc: ScoredClasses, target: str, train_sources: list[str],
+                y_test: np.ndarray, min_pos: int = 10) -> np.ndarray:
+    """Fixed label set used to score target `target` (same for all configurations)."""
+    from ..labels.scored import SOURCE_OF_SUBSOURCE
+    subs = lambda srcs: [s for s, src in SOURCE_OF_SUBSOURCE.items() if src in srcs]
+    tgt = np.array([a in CODE15_GROUPS for a in sc.abbrevs]) if target == "code15" \
+        else np.any([sc.annotated(s) for s in subs([target])], axis=0)
+    trn = np.any([sc.annotated(s) for s in subs(train_sources)], axis=0)
+    return tgt & trn & (y_test.sum(0) >= min_pos)
+
+
+def age_sex_bins(df: pd.DataFrame, age_bins: list[float]) -> pd.Series:
+    age = pd.cut(df["age"], age_bins, right=False, labels=False)
+    age = age.fillna(-1).astype(int).astype(str)       # unknown age is its own bin
+    return age + "_" + df["sex"].astype(str)
+
+
+def population_weights(train: pd.DataFrame, target: pd.DataFrame, age_bins: list[float],
+                       clip: float = 10.0) -> np.ndarray:
+    """Importance weights w = p_target(bin) / p_train(bin), clipped and mean-normalized."""
+    bt, bg = age_sex_bins(train, age_bins), age_sex_bins(target, age_bins)
+    p_tr = bt.value_counts(normalize=True)
+    p_tg = bg.value_counts(normalize=True)
+    w = (bt.map(p_tg).fillna(0.0) / bt.map(p_tr)).to_numpy(float)
+    w = np.clip(w, 0.0, clip)
+    return (w / w.mean()).astype(np.float32)

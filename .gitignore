@@ -1,0 +1,9 @@
+data/raw/
+data/processed/
+results/runs/
+__pycache__/
+*.egg-info/
+.ipynb_checkpoints/
+*.pt
+third_party/evaluation-2021/
+logs/

@@ -1,0 +1,51 @@
+# Base settings shared by every run. Experiment configs override these keys.
+
+paths:
+  raw: data/raw
+  processed: data/processed
+  results: results/runs
+  eval_code: third_party/evaluation-2021
+
+sources:            # held out one at a time
+  - ningbo
+  - ptbxl
+  - georgia
+  - chapman
+  - cpsc            # cpsc_2018 + cpsc_2018_extra
+external_test:
+  - code15
+
+signal:
+  fs: 500           # common sampling rate after resampling (Hz)
+  window_s: 7.0     # training/eval window; CODE-15% records are 7-10 s
+  leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]
+
+# The three switchable factors. An experiment sets each to on/off.
+factors:
+  acquisition: false   # on: band-pass 1-45 Hz + per-lead standardization
+  labels: false        # on: annotation masks + unified code meanings + PTB-XL fixes
+  population: false    # on: reweight training data to target age x sex
+
+acquisition:
+  bandpass_hz: [1.0, 45.0]
+  filter_order: 2
+  normalize: per_lead_zscore
+
+population:
+  age_bins: [0, 40, 60, 80, 120]
+
+model:
+  name: resnet1d
+  width: 64
+
+train:
+  epochs: 15
+  batch_size: 128
+  lr: 1.0e-3
+  weight_decay: 1.0e-2
+  seeds: [0, 1]
+  val_fraction: 0.1       # patient-wise split of the training sources
+
+eval:
+  bootstrap: 1000
+  metrics: [auroc, auprc, f1, challenge]

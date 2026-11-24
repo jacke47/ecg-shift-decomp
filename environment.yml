@@ -1,0 +1,21 @@
+name: ecgshift
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - --extra-index-url https://download.pytorch.org/whl/cu121
+      - torch==2.3.1
+      - numpy<2
+      - scipy
+      - pandas
+      - scikit-learn
+      - wfdb
+      - h5py
+      - pyarrow==16.1.0   # last line supporting numpy<2
+      - pyyaml
+      - tqdm
+      - matplotlib
+      - pytest
+      - -e .

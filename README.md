@@ -1,0 +1,94 @@
+# ecg-shift-decomp
+
+How much of a 12-lead ECG classifier's drop in performance on an unseen hospital comes from
+**acquisition**, **label** and **population** differences? This project holds one model fixed,
+switches each factor on or off (2 × 2 × 2 = 8 pipelines), and attributes the
+leave-one-dataset-out (LODO) gap to each factor with Shapley values.
+
+## Layout
+
+```
+configs/            experiment configs (base.yaml + one file per experiment)
+scripts/            command-line entry points (download, preprocess, train, evaluate)
+src/ecgshift/       library code
+  data/             record readers, common index, signal cache, torch dataset
+  labels/           scored-label table, annotation masks, PTB-XL fixes
+  pipeline/         patient-wise splits; switchable acquisition / label / population factors
+  models/           fixed 1D ResNet (~2.6M parameters)
+  train.py          training loop (masked BCE)
+  evaluate.py       AUROC, AUPRC, F1, Challenge metric; bootstrap CIs
+  correction.py     test-time diagnosis-rate correction (BBSE, EM)
+  attribution.py    Shapley shares over the 8 configurations
+tests/              unit tests
+third_party/        official Challenge 2021 scoring code (BSD-2)
+data/raw/           downloaded data (not in git)
+data/processed/     cached arrays and record index (not in git)
+results/            run outputs and figures
+logs/               download and job logs
+```
+
+## Setup
+
+```bash
+conda env create -f environment.yml     # creates env "ecgshift", installs this package in editable mode
+conda activate ecgshift
+bash scripts/download_data.sh           # ~18 GB; re-runnable, verifies SHA-256 checksums
+python scripts/build_cache.py           # index.parquet + float16 signal memmaps (~23 GB)
+pytest                                  # unit tests
+python scripts/run_grid.py              # 88 training runs on idle GPUs
+python scripts/evaluate_grid.py         # tables in results/tables/
+
+# a single run; note the '=': factor strings start with '-'
+python -m ecgshift.train --factors=AL- --target ptbxl --seed 0
+```
+
+## Experimental design
+
+* Every source is split patient-wise into train / val / test (70 / 10 / 20) by a fixed hash,
+  so every model scored on source T is scored on the same test records.
+* **In-source** score for T: a *pooled* model trained on the train split of all five sources.
+  **LODO** score for T: a model trained on the other four. Gap Δ(T) = in-source − LODO.
+* 8 configurations (A, L, P each on/off; names like `AL-`). The population factor reweights
+  LODO training data toward T's age × sex mix, so it does not apply to the pooled model:
+  4 pooled + 40 LODO models per seed, 2 seeds.
+* For a given T the evaluation label set is fixed across configurations (annotated by T and by
+  a training source, ≥10 test positives), so Shapley shares over the 8 gaps are well defined.
+* CODE-15% is scored by every model as an external test set (absolute scores only).
+
+## Data
+
+| Source | Use | Location after download |
+|---|---|---|
+| PhysioNet Challenge 2021 v1.0.3 (Chapman, CPSC, CPSC-Extra, Georgia, Ningbo, PTB-XL) | 5 held-out sources (CPSC + CPSC-Extra merged) | `data/raw/challenge2021/` |
+| PTB-XL v1.0.3 metadata | human-validation flags, label likelihoods | `data/raw/ptbxl_meta/` |
+| CODE-15% (Zenodo 4916206), parts 0–1 | external test set | `data/raw/code15/` |
+| Challenge 2021 evaluation code | scoring, label mapping, reward weights | `third_party/evaluation-2021/` |
+
+## Annotation masks
+
+A source is treated as having *annotated* a scored diagnosis if it contains at least one positive
+for it (per-source counts in `third_party/evaluation-2021/dx_mapping_scored.csv`). Diagnoses a source
+never annotated are masked out of its training loss and of any evaluation where it is the target,
+rather than being counted as negatives.
+
+## Data notes found while building the pipeline
+
+* **Patient IDs.** The Challenge headers carry none. PTB-XL IDs are recovered from the
+  original metadata (Challenge `HRnnnnn` = PTB-XL `ecg_id` nnnnn; age and sex agree). Other
+  Challenge records are treated as one patient each.
+* **Download integrity.** Recursive mirroring of PhysioNet silently dropped ~3% of files
+  (and two whole Ningbo folders); the download now verifies every file against PhysioNet's
+  `SHA256SUMS.txt` and re-fetches until all 87,663 records check out.
+* **Misnamed header.** `ningbo/g13/S23074.hea` describes `JS23074.mat`; the reader takes the
+  signal file (and record ID) from inside the header.
+* **Saturation.** int16 −32768 marks a saturated sample, not a missing one; our reader keeps
+  the rail value and counts it (wfdb turns it into NaN).
+* **CODE-15%**: 89 of the 40,000 downloaded exams are all-zero and are dropped. It is 40% male
+  versus 52–56% in every Challenge source. Traces are zero-padded to 4,096 samples (7.3 s records have ~2,934 real
+  samples) and each HDF5 part ends with an all-zero dummy row (exam_id 0). Their amplitudes
+  are ~2× those of the Challenge sources in limb leads (~1.6× precordial); we do not rescale,
+  since that difference is part of what the acquisition factor measures.
+* **PTB-XL label mapping** (`labels/ptbxl.py`). Recovered from co-occurrence, it shows that
+  SCP `PVC` was mapped to an unscored code, and NSR was assigned from the diagnostic statement
+  `NORM` as well as the rhythm statement `SR`: 1,310 records have NORM without SR, including
+  37 with AF and 1,013 with another sinus rhythm (SB, STach, sinus arrhythmia).
