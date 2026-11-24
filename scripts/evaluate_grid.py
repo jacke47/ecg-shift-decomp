@@ -37,7 +37,7 @@ from sklearn.metrics import roc_auc_score
 
 from ecgshift.attribution import shapley
 from ecgshift.correction import correct
-from ecgshift.evaluate import auprc, auroc, best_thresholds, bootstrap, challenge_metric, f1, macro
+from ecgshift.evaluate import auprc, auroc, best_thresholds, bootstrap, challenge_metric, challenge_metric_fast, f1, macro
 from ecgshift.labels.ptbxl import FIXES, apply_fixes
 from ecgshift.labels.scored import ScoredClasses
 from ecgshift.pipeline import ALL_CONFIGS, eval_groups, labels_for
@@ -85,16 +85,20 @@ def score_all(y, m, p, groups, thr, sc, eval_dir):
 _W = {}
 
 
-def _init(models, groups):
-    _W["models"], _W["groups"] = models, groups
+GAP_METRICS = ("auroc", "f1", "challenge")
+
+
+def _init(models, groups, sc):
+    _W["models"], _W["groups"], _W["sc"] = models, groups, sc
 
 
 def _draw_scores(idx):
-    """Macro AUROC/F1 of every model on one bootstrap resample (worker function)."""
-    models, groups = _W["models"], _W["groups"]
+    """Macro AUROC, macro F1 and Challenge score of every model on one bootstrap resample (worker)."""
+    models, groups, sc = _W["models"], _W["groups"], _W["sc"]
     out = {}
     for key, (y, m, p, thr) in models.items():
-        out[key] = (macro(auroc(y[idx], p[idx], m[idx], groups)), macro(f1(y[idx], p[idx], m[idx], groups, thr)))
+        out[key] = (macro(auroc(y[idx], p[idx], m[idx], groups)), macro(f1(y[idx], p[idx], m[idx], groups, thr)),
+                    challenge_metric_fast(y[idx] * m[idx], p[idx], groups, thr, sc))
     return out
 
 
@@ -130,7 +134,7 @@ def main():
         groups = eval_groups(sc, target, trn, n_pos[None], min_pos=10)
 
         for seed in cfg["train"]["seeds"]:
-            models, gaps = {}, {m: {} for m in ("auroc", "f1")}
+            models = {}
             for c in ALL_CONFIGS:
                 pooled = load_run(res, c.name[:2] + "-", "pooled", seed)
                 lodo = load_run(res, c.name, target, seed)
@@ -170,13 +174,13 @@ def main():
             members = np.split(np.argsort(inv, kind="stable"), np.cumsum(np.bincount(inv))[:-1])
             rng = np.random.default_rng(seed)
             draws = [np.concatenate([members[k] for k in rng.integers(0, len(uniq), len(uniq))]) for _ in range(n_boot)]
-            with ProcessPoolExecutor(a.workers, initializer=_init, initargs=(models, groups)) as ex:
+            with ProcessPoolExecutor(a.workers, initializer=_init, initargs=(models, groups, sc)) as ex:
                 boot = list(ex.map(_draw_scores, draws, chunksize=8))
-            _init(models, groups)
+            _init(models, groups, sc)
             full = _draw_scores(np.arange(len(rows)))
             # models are keyed by the LODO config name; its pooled reference is stored under the same name
             names = sorted({n for n, kind in models if kind == "lodo" and (n, "pooled") in models})
-            for mi, metric in enumerate(("auroc", "f1")):
+            for mi, metric in enumerate(GAP_METRICS):
                 g_full = {n: full[(n, "pooled")][mi] - full[(n, "lodo")][mi] for n in names}
                 g_boot = [{n: b[(n, "pooled")][mi] - b[(n, "lodo")][mi] for n in names} for b in boot]
                 for n in names:

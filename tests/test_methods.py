@@ -87,3 +87,18 @@ def test_bootstrap_ci_contains_estimate():
     (lo, hi), _ = bootstrap(lambda idx: x[idx].mean(), len(x), n=200)
     assert lo < x.mean() < hi
     assert macro(np.array([np.nan, 0.5, 0.7])) == pytest.approx(0.6)
+
+
+def test_fast_challenge_metric_matches_official():
+    from pathlib import Path
+    from ecgshift.evaluate import challenge_metric, challenge_metric_fast
+    from ecgshift.labels import ScoredClasses
+    ev = Path(__file__).resolve().parents[1] / "third_party" / "evaluation-2021"
+    sc = ScoredClasses.from_eval_dir(ev)
+    rng = np.random.default_rng(0)
+    k = len(sc.groups)
+    y = (rng.random((400, k)) < 0.1).astype(float)
+    p = np.clip(y * 0.5 + rng.random((400, k)) * 0.6, 0, 1)
+    thr = np.full(k, 0.5)
+    groups = rng.random(k) < 0.7
+    assert challenge_metric_fast(y, p, groups, thr, sc) == pytest.approx(challenge_metric(y, p, groups, thr, sc, ev), abs=1e-10)

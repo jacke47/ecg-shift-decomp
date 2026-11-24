@@ -7,3 +7,4 @@ __pycache__/
 *.pt
 third_party/evaluation-2021/
 logs/
+results/runs*/

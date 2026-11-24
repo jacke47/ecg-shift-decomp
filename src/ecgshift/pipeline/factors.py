@@ -5,7 +5,11 @@ Acquisition (A)  off: resampled raw signal in mV.
 Labels (L)       off: Challenge labels as distributed; every group counts as annotated
                       everywhere (absent = negative), the usual Challenge practice.
                  on : PTB-XL fixes + per-subsource annotation masks (unannotated groups
-                      are excluded from the loss instead of counted as negatives).
+                      are excluded from the loss instead of counted as negatives) +
+                      mask fixes (MASK_FIXES), currently "nsr_rhythm": in sources that
+                      use NSR to mean "normal ECG" (Georgia, CPSC), a record with a scored
+                      finding but no rhythm label has unknown NSR status, so NSR is
+                      masked for it instead of counted as negative.
 Population (P)   off: uniform sample weights.
                  on : training records reweighted so the age x sex distribution matches
                       the held-out target (uses target demographics only, no labels).
@@ -28,6 +32,11 @@ from ..labels.ptbxl import FIXES, apply_fixes
 from ..labels.scored import ScoredClasses
 
 CODE15_GROUPS = {"IAVB", "CRBBB|RBBB", "CLBBB|LBBB", "SB", "STach", "AF"}
+RHYTHM_GROUPS = {"NSR", "SB", "STach", "SA", "AF", "AFL", "PR", "Brady"}
+# Subsources whose NSR label is exclusive ("normal ECG"): NSR never co-occurs with another
+# scored finding, and most abnormal records carry no rhythm label at all.
+NSR_AS_NORMAL_SUBSOURCES = ("georgia", "cpsc_2018", "cpsc_2018_extra")
+MASK_FIXES = ("nsr_rhythm",)
 
 
 @dataclass(frozen=True)
@@ -56,11 +65,31 @@ def label_matrix(sc: ScoredClasses, dx: pd.Series) -> np.ndarray:
     return np.stack([sc.encode(filter(None, s.split(","))) for s in dx]).astype(np.float32)
 
 
-def labels_for(df: pd.DataFrame, sc: ScoredClasses, labels_on: bool) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
-    """Return (filtered index, Y, train mask) under the label factor."""
+def nsr_rhythm_unknown(sc: ScoredClasses, Y: np.ndarray, subsources: pd.Series) -> np.ndarray:
+    """(N,) bool: records whose NSR status is unknown (finding present, no rhythm label)."""
+    rhythm = np.array([a in RHYTHM_GROUPS for a in sc.abbrevs])
+    has_finding = Y[:, ~rhythm].any(1)
+    has_rhythm = Y[:, rhythm].any(1)
+    return subsources.isin(NSR_AS_NORMAL_SUBSOURCES).to_numpy() & has_finding & ~has_rhythm
+
+
+def labels_for(df: pd.DataFrame, sc: ScoredClasses, labels_on: bool,
+               fixes=FIXES, mask_fixes=MASK_FIXES) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
+    """Return (filtered index, Y, train mask) under the label factor.
+
+    `fixes` / `mask_fixes` select which label fixes the "on" level applies (all by default;
+    subsets are for the one-fix-at-a-time analysis).
+    """
+    unknown = set(mask_fixes) - set(MASK_FIXES)
+    if unknown:
+        raise ValueError(f"unknown mask fixes: {unknown}")
     if labels_on:
-        df = apply_fixes(df, FIXES)
+        df = apply_fixes(df, fixes)
+        Y = label_matrix(sc, df["dx"])
         mask = annotation_mask(sc, df["subsource"])
+        if "nsr_rhythm" in mask_fixes:
+            mask[nsr_rhythm_unknown(sc, Y, df["subsource"]), sc.sinus_rhythm] = False
+        return df, Y, mask
     else:
         mask = np.ones((len(df), sc.n), bool)
         # CODE-15% only has six labels; never treat its other groups as negatives.

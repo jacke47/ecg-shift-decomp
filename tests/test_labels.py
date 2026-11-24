@@ -46,3 +46,20 @@ def test_shared_is_intersection(sc):
     shared = sc.shared(["cpsc_2018"], ["ningbo"])
     assert shared.sum() <= sc.annotated("cpsc_2018").sum()
     assert not shared[sc.abbrevs.index("AF")]
+
+
+def test_nsr_rhythm_mask_only_for_findings_without_rhythm():
+    import pandas as pd
+    from ecgshift.pipeline.factors import labels_for
+    sc = ScoredClasses.from_eval_dir(Path(__file__).resolve().parents[1] / "third_party" / "evaluation-2021")
+    # RBBB only (mask), RBBB + NSR (keep), NSR only (keep), nothing (keep), RBBB only in ningbo (keep)
+    df = pd.DataFrame({"subsource": ["georgia", "georgia", "cpsc_2018", "cpsc_2018_extra", "ningbo"],
+                       "source": ["georgia", "georgia", "cpsc", "cpsc", "ningbo"],
+                       "dx": ["59118001", "59118001,426783006", "426783006", "", "59118001"]})
+    _, _, m_on = labels_for(df, sc, True, fixes=(), mask_fixes=("nsr_rhythm",))
+    _, _, m_no = labels_for(df, sc, True, fixes=(), mask_fixes=())
+    nsr = m_on[:, sc.sinus_rhythm]
+    assert list(nsr) == [False, True, True, True, bool(m_no[4, sc.sinus_rhythm])]
+    assert m_no[0, sc.sinus_rhythm]
+    assert (m_on[:, [i for i in range(sc.n) if i != sc.sinus_rhythm]] ==
+            m_no[:, [i for i in range(sc.n) if i != sc.sinus_rhythm]]).all()

@@ -74,6 +74,27 @@ def challenge_metric(y, p, groups, thresholds, sc, eval_dir):
     return float(compute_challenge_metric(w, labels, outputs, classes, nsr))
 
 
+def _modified_confusion(labels: np.ndarray, outputs: np.ndarray) -> np.ndarray:
+    """Vectorized compute_modified_confusion_matrix: A = (L / n)^T O, n = max(|L ∪ O| per record, 1)."""
+    L, O = labels.astype(np.float64), outputs.astype(np.float64)
+    n = np.maximum((labels | outputs).sum(1), 1)[:, None]
+    return (L / n).T @ O
+
+
+def challenge_metric_fast(y, p, groups, thresholds, sc):
+    """Same value as `challenge_metric`, without the official per-record Python loop (for bootstrap)."""
+    keep = groups.copy()
+    keep[sc.sinus_rhythm] = True
+    idx = np.flatnonzero(keep)
+    labels = y[:, idx] > 0
+    outputs = p[:, idx] >= thresholds[idx]
+    w = sc.weights[np.ix_(idx, idx)]
+    inactive = np.zeros_like(labels)
+    inactive[:, list(idx).index(sc.sinus_rhythm)] = True
+    obs, cor, ina = (np.nansum(w * _modified_confusion(labels, o)) for o in (outputs, labels, inactive))
+    return float((obs - ina) / (cor - ina)) if cor != ina else 0.0
+
+
 def macro(v: np.ndarray) -> float:
     return float(np.nanmean(v)) if np.isfinite(v).any() else float("nan")
 

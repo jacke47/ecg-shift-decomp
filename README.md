@@ -92,3 +92,11 @@ rather than being counted as negatives.
   SCP `PVC` was mapped to an unscored code, and NSR was assigned from the diagnostic statement
   `NORM` as well as the rhythm statement `SR`: 1,310 records have NORM without SR, including
   37 with AF and 1,013 with another sinus rhythm (SB, STach, sinus arrhythmia).
+* **NSR means different things across sources** (`pipeline/factors.py`, mask fix `nsr_rhythm`).
+  PTB-XL uses NSR as a rhythm statement (83% of records; 49% of NSR records carry another
+  finding). Georgia and CPSC use it as "normal ECG": it never co-occurs with another finding,
+  and 48% / 64% of abnormal records have no rhythm label at all. Left as is, those records
+  teach "any finding ⇒ not sinus rhythm", and a model trained without PTB-XL predicts NSR on
+  only ~40% of PTB-XL's NSR records (its Challenge score falls below the always-NSR baseline).
+  With the label factor on, NSR is masked (not negative) on the 7,308 Georgia/CPSC records
+  that have a scored finding but no rhythm label.
