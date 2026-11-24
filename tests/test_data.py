@@ -87,3 +87,10 @@ def test_signal_file_comes_from_header(tmp_path):
     p.write_text("\n".join(lines) + "\n")
     h = parse_header(p)
     assert h.signal_file == "JS1.mat" and h.record == "JS1"
+
+
+def test_clean_age_codes():
+    import pandas as pd
+    from ecgshift.data.index import clean_age
+    out = clean_age(pd.Series([300.0, -1.0, 45.0, np.nan]))
+    assert out[0] == 90 and np.isnan(out[1]) and out[2] == 45 and np.isnan(out[3])

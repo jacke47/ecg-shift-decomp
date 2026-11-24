@@ -80,12 +80,21 @@ def attach_ptbxl_meta(df: pd.DataFrame, ptbxl_meta_dir: str | Path) -> pd.DataFr
     return df
 
 
+def clean_age(age: pd.Series) -> pd.Series:
+    """PTB-XL codes ages >= 90 as 300 (anonymization) -> 90; CPSC codes unknown as -1 -> NaN."""
+    age = age.astype(float).copy()
+    age[age == 300] = 90.0
+    age[age < 0] = np.nan
+    return age
+
+
 def build_index(raw_dir: str | Path, workers: int = 32) -> pd.DataFrame:
     raw_dir = Path(raw_dir)
     ch = challenge_index(raw_dir / "challenge2021", workers)
     ch = attach_ptbxl_meta(ch, raw_dir / "ptbxl_meta")
     cd = code15.build_index(raw_dir / "code15")
     df = pd.concat([ch, cd], ignore_index=True)
+    df["age"] = clean_age(df["age"])
     if df["record_id"].duplicated().any():
         raise ValueError("duplicate record IDs across sources")
     return df
