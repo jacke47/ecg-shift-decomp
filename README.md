@@ -100,3 +100,10 @@ rather than being counted as negatives.
   only ~40% of PTB-XL's NSR records (its Challenge score falls below the always-NSR baseline).
   With the label factor on, NSR is masked (not negative) on the 7,308 Georgia/CPSC records
   that have a scored finding but no rhythm label.
+* **Annotation masks must count fixed labels.** The masks are built from the labels as
+  distributed, where PTB-XL has no PVC; with the `pvc` fix on, PTB-XL now counts as
+  annotating PVC, otherwise the 751 remapped labels were masked back out of the loss.
+* **H1 one-fix-at-a-time** (`scripts/run_grid.py --h1`, `scripts/evaluate_h1.py`): each part
+  of the label factor (`LABEL_PARTS`: the four PTB-XL fixes, `nsr_rhythm`, `annotation`) is
+  switched on alone for the pooled and held-out-PTB-XL models (A and P off), and scored
+  against both the fully fixed labels and the variant's own labels.

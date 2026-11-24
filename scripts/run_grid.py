@@ -23,6 +23,16 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 
 
+H1_TARGET = "ptbxl"
+
+
+def h1_jobs(cfg):
+    """One-fix-at-a-time (H1): each label part alone, A and P off; pooled + held-out PTB-XL."""
+    from ecgshift.pipeline import LABEL_PARTS
+    return [(f"-L[{p}]-", t, seed, ["--label-parts", p]) for seed in cfg["train"]["seeds"]
+            for p in LABEL_PARTS for t in ("pooled", H1_TARGET)]
+
+
 def jobs(cfg):
     out = []
     for seed in cfg["train"]["seeds"]:
@@ -48,15 +58,21 @@ def main():
     ap.add_argument("--gpus", help="comma-separated GPU ids; default: currently idle GPUs")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--workers", type=int, default=12, help="data-loader workers per job")
+    ap.add_argument("--h1", action="store_true", help="run the one-fix-at-a-time label suite into results/runs_h1")
     a = ap.parse_args()
     cfg = yaml.safe_load(Path(a.config).read_text())
-    res = ROOT / cfg["paths"]["results"]
+    if a.h1:
+        res = ROOT / "results" / "runs_h1"
+        all_jobs = h1_jobs(cfg)
+    else:
+        res = ROOT / cfg["paths"]["results"]
+        all_jobs = [(f, t, s, []) for f, t, s in jobs(cfg)]
 
-    todo = [j for j in jobs(cfg) if not (res / j[0] / j[1] / f"seed{j[2]}" / "preds.npz").exists()]
-    print(f"{len(jobs(cfg))} jobs, {len(todo)} to run")
+    todo = [j for j in all_jobs if not (res / j[0] / j[1] / f"seed{j[2]}" / "preds.npz").exists()]
+    print(f"{len(all_jobs)} jobs, {len(todo)} to run")
     if a.dry_run:
         for j in todo:
-            print(*j)
+            print(*j[:3])
         return
     gpus = [int(g) for g in a.gpus.split(",")] if a.gpus else free_gpus()
     if not gpus:
@@ -75,17 +91,20 @@ def main():
                     continue
                 if proc.returncode != 0:
                     failed.append(job)
-                    print("FAILED", *job, flush=True)
+                    print("FAILED", *job[:3], flush=True)
                 del running[g]
             if todo:
                 job = todo.pop(0)
-                f, t, s = job
+                f, t, s, extra = job
                 log = open(logs / f"{f}_{t}_seed{s}.log".replace("-", "x"), "w")
-                cmd = [sys.executable, "-m", "ecgshift.train", "--config", a.config, f"--factors={f}",
-                       "--target", t, "--seed", str(s), "--workers", str(a.workers)]
+                factors = f if not extra else f[0] + "L" + f[-1]
+                cmd = [sys.executable, "-m", "ecgshift.train", "--config", a.config, f"--factors={factors}",
+                       "--target", t, "--seed", str(s), "--workers", str(a.workers), *extra]
+                if a.h1:
+                    cmd += ["--out", str(res)]
                 env = {**__import__("os").environ, "CUDA_VISIBLE_DEVICES": str(g)}
                 running[g] = (subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env), job)
-                print(f"GPU {g}: start", *job, flush=True)
+                print(f"GPU {g}: start", *job[:3], flush=True)
         time.sleep(20)
     print(f"done; {len(failed)} failed:", failed)
 

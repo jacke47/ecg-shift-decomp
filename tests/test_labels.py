@@ -63,3 +63,36 @@ def test_nsr_rhythm_mask_only_for_findings_without_rhythm():
     assert m_no[0, sc.sinus_rhythm]
     assert (m_on[:, [i for i in range(sc.n) if i != sc.sinus_rhythm]] ==
             m_no[:, [i for i in range(sc.n) if i != sc.sinus_rhythm]]).all()
+
+
+def test_label_parts_endpoints_match_factor_levels():
+    import pandas as pd
+    from ecgshift.pipeline import LABEL_PARTS, labels_for, labels_for_parts
+    sc = ScoredClasses.from_eval_dir(Path(__file__).resolve().parents[1] / "third_party" / "evaluation-2021")
+    df = pd.DataFrame({"subsource": ["georgia", "cpsc_2018", "ningbo", "chapman_shaoxing"],
+                       "source": ["georgia", "cpsc", "ningbo", "chapman"],
+                       "dx": ["59118001", "426783006", "164889003", ""],
+                       "ptbxl_scp_codes": [None] * 4,
+                       "ptbxl_validated_by_human": pd.array([pd.NA] * 4, dtype="boolean"),
+                       "ptbxl_in_meta": pd.array([pd.NA] * 4, dtype="boolean")})
+    for parts, on in ((LABEL_PARTS, True), ((), False)):
+        _, y1, m1 = labels_for_parts(df, sc, parts)
+        _, y2, m2 = labels_for(df, sc, on)
+        assert (y1 == y2).all() and (m1 == m2).all()
+    _, _, m = labels_for_parts(df, sc, ("nsr_rhythm",))       # NSR mask without annotation masks
+    assert not m[0, sc.sinus_rhythm] and m[:, [i for i in range(sc.n) if i != sc.sinus_rhythm]].all()
+    with pytest.raises(ValueError):
+        labels_for_parts(df, sc, ("typo",))
+
+
+def test_pvc_fix_survives_annotation_mask():
+    import pandas as pd
+    from ecgshift.labels.ptbxl import PVC_SCORED
+    from ecgshift.pipeline.factors import annotation_mask
+    sc = ScoredClasses.from_eval_dir(Path(__file__).resolve().parents[1] / "third_party" / "evaluation-2021")
+    j = int(np.flatnonzero(sc.encode([PVC_SCORED]))[0])
+    subs = pd.Series(["ptb-xl", "georgia"])
+    assert not annotation_mask(sc, subs)[0, j]                       # as distributed: PTB-XL never labels PVC
+    m = annotation_mask(sc, subs, fixes=("pvc",))
+    assert m[0, j] and m[1, j]
+    assert (np.delete(m, j, 1) == np.delete(annotation_mask(sc, subs), j, 1)).all()

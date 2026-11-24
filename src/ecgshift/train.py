@@ -27,7 +27,7 @@ from .data.dataset import ECGWindows, open_cache
 from .evaluate import auroc, macro
 from .labels.scored import ScoredClasses
 from .models import ResNet1d
-from .pipeline import Config, assign_splits, labels_for, population_weights
+from .pipeline import Config, assign_splits, labels_for, labels_for_parts, population_weights
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -62,14 +62,19 @@ def load_frame(cfg: dict) -> pd.DataFrame:
 
 def run(cfg: dict, config: Config, target: str | None, seed: int, device: str = "cuda",
         out_root: Path | None = None, workers: int = 12, max_epochs: int | None = None,
-        limit: int | None = None) -> Path:
+        limit: int | None = None, label_parts: tuple[str, ...] | None = None) -> Path:
+    """`label_parts` (H1 analysis) overrides config.labels with only those parts of the label factor."""
     tag = target or "pooled"
-    out = (out_root or ROOT / cfg["paths"]["results"]) / config.name / tag / f"seed{seed}"
+    name = config.name if label_parts is None else variant_name(config, label_parts)
+    out = (out_root or ROOT / cfg["paths"]["results"]) / name / tag / f"seed{seed}"
     out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(seed); np.random.seed(seed)
 
     sc = ScoredClasses.from_eval_dir(ROOT / cfg["paths"]["eval_code"])
-    df, Y, M = labels_for(load_frame(cfg), sc, config.labels)
+    if label_parts is None:
+        df, Y, M = labels_for(load_frame(cfg), sc, config.labels)
+    else:
+        df, Y, M = labels_for_parts(load_frame(cfg), sc, label_parts)
     pos = {k: i for i, k in enumerate(df.index)}
     train_sources = [s for s in cfg["sources"] if s != target]
     in_train = df["source"].isin(train_sources)
@@ -127,9 +132,15 @@ def run(cfg: dict, config: Config, target: str | None, seed: int, device: str = 
     np.savez_compressed(out / "preds.npz", val_rows=va["cache_row"].values, val_prob=pv, val_emb=ev,
                         test_rows=te["cache_row"].values, test_prob=pt, test_emb=et)
     (out / "run.yaml").write_text(yaml.safe_dump({
-        "config": config.name, "target": tag, "seed": seed, "train_sources": train_sources,
+        "config": name, "label_parts": None if label_parts is None else list(label_parts), "target": tag, "seed": seed, "train_sources": train_sources,
         "n_train": len(tr), "n_val": len(va), "best_val_auroc": float(best), "settings": cfg}))
     return out
+
+
+def variant_name(config: Config, label_parts) -> str:
+    """e.g. "-L[pvc]-": the factor string with L replaced by the label parts in use."""
+    parts = "+".join(label_parts) if label_parts else "none"
+    return f"{config.name[0]}L[{parts}]{config.name[2]}"
 
 
 def main():
@@ -142,12 +153,15 @@ def main():
     ap.add_argument("--limit", type=int, help="subsample training records (smoke tests)")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--workers", type=int, default=12)
+    ap.add_argument("--label-parts", help="comma-separated subset of LABEL_PARTS (overrides L); 'none' for no parts")
     a = ap.parse_args()
     cfg = yaml.safe_load(Path(a.config).read_text())
     f = a.factors
     config = Config(f[0] == "A", f[1] == "L", f[2] == "P")
     target = None if a.target == "pooled" else a.target
-    print(run(cfg, config, target, a.seed, out_root=a.out, workers=a.workers, max_epochs=a.epochs, limit=a.limit))
+    parts = None if a.label_parts is None else tuple(p for p in a.label_parts.split(",") if p and p != "none")
+    print(run(cfg, config, target, a.seed, out_root=a.out, workers=a.workers, max_epochs=a.epochs, limit=a.limit,
+              label_parts=parts))
 
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from ..labels.ptbxl import FIXES, apply_fixes
+from ..labels.ptbxl import FIXES, PVC_SCORED, apply_fixes
 from ..labels.scored import ScoredClasses
 
 CODE15_GROUPS = {"IAVB", "CRBBB|RBBB", "CLBBB|LBBB", "SB", "STach", "AF"}
@@ -37,6 +37,9 @@ RHYTHM_GROUPS = {"NSR", "SB", "STach", "SA", "AF", "AFL", "PR", "Brady"}
 # scored finding, and most abnormal records carry no rhythm label at all.
 NSR_AS_NORMAL_SUBSOURCES = ("georgia", "cpsc_2018", "cpsc_2018_extra")
 MASK_FIXES = ("nsr_rhythm",)
+# The label factor's parts, each switchable for the one-at-a-time analysis (H1):
+# the four PTB-XL fixes, the NSR mask fix, and the per-subsource annotation masks.
+LABEL_PARTS = FIXES + MASK_FIXES + ("annotation",)
 
 
 @dataclass(frozen=True)
@@ -53,9 +56,17 @@ class Config:
 ALL_CONFIGS = tuple(Config(*bits) for bits in itertools.product([False, True], repeat=3))
 
 
-def annotation_mask(sc: ScoredClasses, subsources: pd.Series) -> np.ndarray:
-    """(N, n_groups) bool: which groups each record's subsource annotated."""
+def annotation_mask(sc: ScoredClasses, subsources: pd.Series, fixes=()) -> np.ndarray:
+    """(N, n_groups) bool: which groups each record's subsource annotated.
+
+    The table comes from the labels as distributed, so it must also count groups that a
+    label fix creates: with the "pvc" fix PTB-XL annotates premature ventricular
+    contractions (its SCP PVC statement was mapped to an unscored code). Without this the
+    remapped PVC labels would be masked straight back out of the loss.
+    """
     table = {s: sc.annotated(s) for s in sc.counts.columns}
+    if "pvc" in fixes:
+        table["ptb-xl"] = table["ptb-xl"] | sc.encode([PVC_SCORED]).astype(bool)
     code15 = np.array([a in CODE15_GROUPS for a in sc.abbrevs])
     table["code15"] = code15
     return np.stack([table[s] for s in subsources])
@@ -74,7 +85,8 @@ def nsr_rhythm_unknown(sc: ScoredClasses, Y: np.ndarray, subsources: pd.Series) 
 
 
 def labels_for(df: pd.DataFrame, sc: ScoredClasses, labels_on: bool,
-               fixes=FIXES, mask_fixes=MASK_FIXES) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
+               fixes=FIXES, mask_fixes=MASK_FIXES, annotation: bool = True
+               ) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
     """Return (filtered index, Y, train mask) under the label factor.
 
     `fixes` / `mask_fixes` select which label fixes the "on" level applies (all by default;
@@ -86,7 +98,11 @@ def labels_for(df: pd.DataFrame, sc: ScoredClasses, labels_on: bool,
     if labels_on:
         df = apply_fixes(df, fixes)
         Y = label_matrix(sc, df["dx"])
-        mask = annotation_mask(sc, df["subsource"])
+        if annotation:
+            mask = annotation_mask(sc, df["subsource"], fixes)
+        else:
+            mask = np.ones((len(df), sc.n), bool)
+            mask[(df["source"] == "code15").to_numpy()] = annotation_mask(sc, pd.Series(["code15"]))[0]
         if "nsr_rhythm" in mask_fixes:
             mask[nsr_rhythm_unknown(sc, Y, df["subsource"]), sc.sinus_rhythm] = False
         return df, Y, mask
@@ -95,6 +111,17 @@ def labels_for(df: pd.DataFrame, sc: ScoredClasses, labels_on: bool,
         # CODE-15% only has six labels; never treat its other groups as negatives.
         mask[(df["source"] == "code15").to_numpy()] = annotation_mask(sc, pd.Series(["code15"]))[0]
     return df, label_matrix(sc, df["dx"]), mask
+
+
+def labels_for_parts(df: pd.DataFrame, sc: ScoredClasses, parts) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
+    """Label factor with only `parts` (subset of LABEL_PARTS) on; () == off, LABEL_PARTS == on."""
+    parts = set(parts)
+    if parts - set(LABEL_PARTS):
+        raise ValueError(f"unknown label parts: {parts - set(LABEL_PARTS)}")
+    if not parts:
+        return labels_for(df, sc, False)
+    return labels_for(df, sc, True, fixes=tuple(p for p in FIXES if p in parts),
+                      mask_fixes=tuple(p for p in MASK_FIXES if p in parts), annotation="annotation" in parts)
 
 
 def eval_groups(sc: ScoredClasses, target: str, train_sources: list[str],
