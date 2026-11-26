@@ -110,12 +110,17 @@ def main():
     ap.add_argument("--results", type=Path, help="runs directory (default: paths.results)")
     ap.add_argument("--tables", type=Path, help="output directory (default: results/tables)")
     ap.add_argument("--targets", help="comma-separated subset of sources")
+    ap.add_argument("--seeds", help="comma-separated seeds (default: train.seeds from the config)")
+    ap.add_argument("--truth", choices=("own", "fixed"), default="own",
+                    help="own: ground truth follows each configuration's label factor; "
+                         "fixed: every configuration is scored against the fully fixed labels")
     a = ap.parse_args()
     cfg = yaml.safe_load(Path(a.config).read_text())
     res, eval_dir = a.results or ROOT / cfg["paths"]["results"], ROOT / cfg["paths"]["eval_code"]
     n_boot = a.bootstrap or cfg["eval"]["bootstrap"]
     out = a.tables or ROOT / "results" / "tables"; out.mkdir(parents=True, exist_ok=True)
     targets = a.targets.split(",") if a.targets else cfg["sources"]
+    seeds = [int(x) for x in a.seeds.split(",")] if a.seeds else cfg["train"]["seeds"]
 
     sc = ScoredClasses.from_eval_dir(eval_dir)
     df = load_frame(cfg)
@@ -133,14 +138,16 @@ def main():
                            (truth.Y[True][rows] * truth.M[True][rows]).sum(0))
         groups = eval_groups(sc, target, trn, n_pos[None], min_pos=10)
 
-        for seed in cfg["train"]["seeds"]:
+        for seed in seeds:
             models = {}
             for c in ALL_CONFIGS:
                 pooled = load_run(res, c.name[:2] + "-", "pooled", seed)
                 lodo = load_run(res, c.name, target, seed)
                 if pooled is None or lodo is None:
                     continue
-                y, m = truth.Y[c.labels][rows], truth.M[c.labels][rows]
+                # thresholds always come from the run's own (training) labels; only scoring changes
+                tl = True if a.truth == "fixed" else c.labels
+                y, m = truth.Y[tl][rows], truth.M[tl][rows]
                 for kind, run in (("pooled", pooled), ("lodo", lodo)):
                     vr = run["val_rows"]
                     thr = best_thresholds(truth.Y[c.labels][vr], run["val_prob"], truth.M[c.labels][vr])
@@ -199,7 +206,7 @@ def main():
     cd = test[test["source"] == "code15"]
     crow = cd["cache_row"].values
     groups15 = eval_groups(sc, "code15", cfg["sources"], truth.Y[True][crow])
-    for seed in cfg["train"]["seeds"]:
+    for seed in seeds:
         for c in [c for c in ALL_CONFIGS if not c.population]:
             run = load_run(res, c.name, "pooled", seed)
             if run is None:

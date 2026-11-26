@@ -43,7 +43,7 @@ train:
   batch_size: 128
   lr: 1.0e-3
   weight_decay: 1.0e-2
-  seeds: [0, 1]
+  seeds: [0, 1, 2]
   val_fraction: 0.1       # patient-wise split of the training sources
 
 eval:
