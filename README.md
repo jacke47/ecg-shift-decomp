@@ -39,6 +39,7 @@ python scripts/run_grid.py              # 132 training runs (3 seeds) on idle GP
 python scripts/evaluate_grid.py         # primary tables in results/tables/
 python scripts/evaluate_grid.py --truth own   # sensitivity check in results/tables_own/
 python scripts/run_grid.py --h1 && python scripts/evaluate_h1.py   # H1 one-fix-at-a-time suite
+python scripts/make_figures.py          # figures in results/figures/ (PDF + PNG)
 
 # a single run; note the '=': factor strings start with '-'
 python -m ecgshift.train --factors=AL- --target ptbxl --seed 0
