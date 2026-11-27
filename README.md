@@ -35,8 +35,10 @@ conda activate ecgshift
 bash scripts/download_data.sh           # ~18 GB; re-runnable, verifies SHA-256 checksums
 python scripts/build_cache.py           # index.parquet + float16 signal memmaps (~23 GB)
 pytest                                  # unit tests
-python scripts/run_grid.py              # 88 training runs on idle GPUs
-python scripts/evaluate_grid.py         # tables in results/tables/
+python scripts/run_grid.py              # 132 training runs (3 seeds) on idle GPUs
+python scripts/evaluate_grid.py         # primary tables in results/tables/
+python scripts/evaluate_grid.py --truth own   # sensitivity check in results/tables_own/
+python scripts/run_grid.py --h1 && python scripts/evaluate_h1.py   # H1 one-fix-at-a-time suite
 
 # a single run; note the '=': factor strings start with '-'
 python -m ecgshift.train --factors=AL- --target ptbxl --seed 0
@@ -50,10 +52,16 @@ python -m ecgshift.train --factors=AL- --target ptbxl --seed 0
   **LODO** score for T: a model trained on the other four. Gap Δ(T) = in-source − LODO.
 * 8 configurations (A, L, P each on/off; names like `AL-`). The population factor reweights
   LODO training data toward T's age × sex mix, so it does not apply to the pooled model:
-  4 pooled + 40 LODO models per seed, 2 seeds.
+  4 pooled + 40 LODO models per seed, 3 seeds (0, 1, 2).
 * For a given T the evaluation label set is fixed across configurations (annotated by T and by
   a training source, ≥10 test positives), so Shapley shares over the 8 gaps are well defined.
 * CODE-15% is scored by every model as an external test set (absolute scores only).
+* **Ground truth.** The primary analysis scores every configuration against the fully fixed
+  labels, so the label factor measures how much better the *model* gets, not how much easier
+  the answer key becomes. Scoring each configuration against its own labels (`--truth own`)
+  is kept as a sensitivity check: it inflates the label effect on CPSC (AUROC/F1, where the
+  effect vanishes under fixed truth) and on the PTB-XL Challenge metric (0.23 vs 0.18).
+  Decision thresholds always come from each run's own training labels.
 
 ## Data
 

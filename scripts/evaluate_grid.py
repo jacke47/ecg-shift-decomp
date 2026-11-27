@@ -1,13 +1,17 @@
 """Score every finished run, compute LODO gaps, Shapley shares, rate correction and the
 source-identification probe. Writes CSV tables to results/tables/.
 
-    python scripts/evaluate_grid.py                 # full (1,000 bootstrap draws)
+    python scripts/evaluate_grid.py                 # primary analysis (fixed truth, 1,000 draws)
+    python scripts/evaluate_grid.py --truth own     # sensitivity check -> results/tables_own/
     python scripts/evaluate_grid.py --bootstrap 50  # quick look
 
 Scoring rules (see README, "Experimental design"):
   * all configurations of a target are scored on the same test records: the target's
     test split minus records the PTB-XL fixes drop;
-  * ground truth follows the configuration's label factor (original vs fixed labels);
+  * every configuration is scored against the fully fixed labels (--truth fixed, the default),
+    so the label factor measures a change in the *model*, not in the answer key; --truth own
+    lets the ground truth follow the configuration's label factor (original vs fixed labels).
+    Thresholds always come from each run's own training labels;
   * the evaluation label set of a target is fixed across configurations;
   * bootstrap draws (patient level) are shared by all models of a target, so CIs apply
     to gaps and to Shapley shares, not only to single scores.
@@ -108,17 +112,17 @@ def main():
     ap.add_argument("--bootstrap", type=int)
     ap.add_argument("--workers", type=int, default=48)
     ap.add_argument("--results", type=Path, help="runs directory (default: paths.results)")
-    ap.add_argument("--tables", type=Path, help="output directory (default: results/tables)")
+    ap.add_argument("--tables", type=Path, help="output directory (default: results/tables, or results/tables_own with --truth own)")
     ap.add_argument("--targets", help="comma-separated subset of sources")
     ap.add_argument("--seeds", help="comma-separated seeds (default: train.seeds from the config)")
-    ap.add_argument("--truth", choices=("own", "fixed"), default="own",
+    ap.add_argument("--truth", choices=("own", "fixed"), default="fixed",
                     help="own: ground truth follows each configuration's label factor; "
                          "fixed: every configuration is scored against the fully fixed labels")
     a = ap.parse_args()
     cfg = yaml.safe_load(Path(a.config).read_text())
     res, eval_dir = a.results or ROOT / cfg["paths"]["results"], ROOT / cfg["paths"]["eval_code"]
     n_boot = a.bootstrap or cfg["eval"]["bootstrap"]
-    out = a.tables or ROOT / "results" / "tables"; out.mkdir(parents=True, exist_ok=True)
+    out = a.tables or ROOT / "results" / ("tables" if a.truth == "fixed" else "tables_own"); out.mkdir(parents=True, exist_ok=True)
     targets = a.targets.split(",") if a.targets else cfg["sources"]
     seeds = [int(x) for x in a.seeds.split(",")] if a.seeds else cfg["train"]["seeds"]
 
