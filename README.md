@@ -108,8 +108,13 @@ rather than being counted as negatives.
   and 48% / 64% of abnormal records have no rhythm label at all. Left as is, those records
   teach "any finding ⇒ not sinus rhythm", and a model trained without PTB-XL predicts NSR on
   only ~40% of PTB-XL's NSR records (its Challenge score falls below the always-NSR baseline).
-  With the label factor on, NSR is masked (not negative) on the 7,308 Georgia/CPSC records
-  that have a scored finding but no rhythm label.
+  With the label factor on, NSR is masked (not negative) on the 11,729 Georgia/CPSC records
+  that have a finding but no rhythm label. "Finding" includes unscored diagnoses (ST changes,
+  old MI, LVH, CPSC 2018's "ventricular ectopics"), and an unscored rhythm statement (SVT,
+  pacing, junctional rhythms, ...; `UNSCORED_RHYTHM_CODES`) counts as a rhythm label. A first
+  version counted scored findings only (7,308 records); it left 605 of the held-out-CPSC model's
+  625 NSR false positives on records with only unscored diagnoses, found by
+  `scripts/residual_by_class.py`.
 * **Annotation masks must count fixed labels.** The masks are built from the labels as
   distributed, where PTB-XL has no PVC; with the `pvc` fix on, PTB-XL now counts as
   annotating PVC, otherwise the 751 remapped labels were masked back out of the loss.

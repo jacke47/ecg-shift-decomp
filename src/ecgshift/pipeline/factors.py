@@ -7,8 +7,9 @@ Labels (L)       off: Challenge labels as distributed; every group counts as ann
                  on : PTB-XL fixes + per-subsource annotation masks (unannotated groups
                       are excluded from the loss instead of counted as negatives) +
                       mask fixes (MASK_FIXES), currently "nsr_rhythm": in sources that
-                      use NSR to mean "normal ECG" (Georgia, CPSC), a record with a scored
-                      finding but no rhythm label has unknown NSR status, so NSR is
+                      use NSR to mean "normal ECG" (Georgia, CPSC), a record with any
+                      finding (scored or unscored) but no rhythm label (scored, or an
+                      unscored rhythm statement) has unknown NSR status, so NSR is
                       masked for it instead of counted as negative.
 Population (P)   off: uniform sample weights.
                  on : training records reweighted so the age x sex distribution matches
@@ -37,6 +38,49 @@ RHYTHM_GROUPS = {"NSR", "SB", "STach", "SA", "AF", "AFL", "PR", "Brady"}
 # scored finding, and most abnormal records carry no rhythm label at all.
 NSR_AS_NORMAL_SUBSOURCES = ("georgia", "cpsc_2018", "cpsc_2018_extra")
 MASK_FIXES = ("nsr_rhythm",)
+# Unscored SNOMED codes that are rhythm statements (dx_mapping_unscored.csv): a record carrying
+# one has a known, non-NSR rhythm, so the nsr_rhythm mask leaves its NSR negative. Single-beat
+# codes (escape beats, premature complexes) are not rhythm statements and are left out.
+UNSCORED_RHYTHM_CODES = frozenset({
+    "233892002",   # accelerated atrial escape rhythm
+    "61277005",    # accelerated idioventricular rhythm
+    "426664006",   # accelerated junctional rhythm
+    "195080001",   # atrial fibrillation and flutter
+    "251268003",   # atrial pacing pattern
+    "106068003",   # atrial rhythm
+    "713422000",   # atrial tachycardia
+    "233917008",   # av block
+    "50799005",    # atrioventricular dissociation
+    "29320008",    # atrioventricular junctional rhythm
+    "251166008",   # atrioventricular node reentrant tachycardia
+    "233897008",   # atrioventricular reentrant tachycardia
+    "74615001",    # brady tachy syndrome
+    "426749004",   # chronic atrial fibrillation
+    "698247007",   # cardiac dysrhythmia
+    "27885002",    # complete heart block
+    "204384007",   # congenital incomplete atrioventricular heart block
+    "195042002",   # 2nd degree av block
+    "426183003",   # mobitz type II atrioventricular block
+    "49260003",    # idioventricular rhythm
+    "426995002",   # junctional escape
+    "426648003",   # junctional tachycardia
+    "54016002",    # mobitz type i wenckebach atrioventricular block
+    "282825002",   # paroxysmal atrial fibrillation
+    "67198005",    # paroxysmal supraventricular tachycardia
+    "425856008",   # paroxysmal ventricular tachycardia
+    "314208002",   # rapid atrial fibrillation
+    "17366009",    # sinus atrium to atrial wandering rhythm
+    "65778007",    # sinoatrial block
+    "5609005",     # sinus arrest
+    "60423000",    # sinus node dysfunction
+    "426761007",   # supraventricular tachycardia
+    "81898007",    # ventricular escape rhythm
+    "164896001",   # ventricular fibrillation
+    "111288001",   # ventricular flutter
+    "251266004",   # ventricular pacing pattern
+    "164895002",   # ventricular tachycardia
+    "195101003",   # wandering atrial pacemaker
+})
 # The label factor's parts, each switchable for the one-at-a-time analysis (H1):
 # the four PTB-XL fixes, the NSR mask fix, and the per-subsource annotation masks.
 LABEL_PARTS = FIXES + MASK_FIXES + ("annotation",)
@@ -76,11 +120,22 @@ def label_matrix(sc: ScoredClasses, dx: pd.Series) -> np.ndarray:
     return np.stack([sc.encode(filter(None, s.split(","))) for s in dx]).astype(np.float32)
 
 
-def nsr_rhythm_unknown(sc: ScoredClasses, Y: np.ndarray, subsources: pd.Series) -> np.ndarray:
-    """(N,) bool: records whose NSR status is unknown (finding present, no rhythm label)."""
+def nsr_rhythm_unknown(sc: ScoredClasses, Y: np.ndarray, subsources: pd.Series,
+                       dx: pd.Series | None = None) -> np.ndarray:
+    """(N,) bool: records whose NSR status is unknown (a finding present, no rhythm label).
+
+    With `dx` (the records' SNOMED codes), findings include unscored diagnoses (ST changes,
+    old MI, LVH, ...) and unscored rhythm statements (SVT, pacing, junctional, ...) count as
+    rhythm labels; without it only scored groups are considered.
+    """
     rhythm = np.array([a in RHYTHM_GROUPS for a in sc.abbrevs])
-    has_finding = Y[:, ~rhythm].any(1)
     has_rhythm = Y[:, rhythm].any(1)
+    if dx is None:
+        has_finding = Y[:, ~rhythm].any(1)
+    else:
+        codes = [set(filter(None, s.split(","))) for s in dx]
+        has_rhythm = has_rhythm | np.array([bool(c & UNSCORED_RHYTHM_CODES) for c in codes])
+        has_finding = np.array([bool(c) for c in codes])     # rhythm records are excluded below
     return subsources.isin(NSR_AS_NORMAL_SUBSOURCES).to_numpy() & has_finding & ~has_rhythm
 
 
@@ -104,7 +159,7 @@ def labels_for(df: pd.DataFrame, sc: ScoredClasses, labels_on: bool,
             mask = np.ones((len(df), sc.n), bool)
             mask[(df["source"] == "code15").to_numpy()] = annotation_mask(sc, pd.Series(["code15"]))[0]
         if "nsr_rhythm" in mask_fixes:
-            mask[nsr_rhythm_unknown(sc, Y, df["subsource"]), sc.sinus_rhythm] = False
+            mask[nsr_rhythm_unknown(sc, Y, df["subsource"], df["dx"]), sc.sinus_rhythm] = False
         return df, Y, mask
     else:
         mask = np.ones((len(df), sc.n), bool)

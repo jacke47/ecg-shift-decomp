@@ -65,6 +65,19 @@ def test_nsr_rhythm_mask_only_for_findings_without_rhythm():
             m_no[:, [i for i in range(sc.n) if i != sc.sinus_rhythm]]).all()
 
 
+def test_nsr_rhythm_mask_counts_unscored_codes():
+    import pandas as pd
+    from ecgshift.pipeline.factors import labels_for
+    sc = ScoredClasses.from_eval_dir(Path(__file__).resolve().parents[1] / "third_party" / "evaluation-2021")
+    # ST depression only (unscored finding: mask), SVT only (unscored rhythm: keep),
+    # ST depression + SVT (keep), ventricular ectopics in cpsc_2018 (mask), ST depression in ptb-xl (keep)
+    df = pd.DataFrame({"subsource": ["georgia", "georgia", "cpsc_2018_extra", "cpsc_2018", "ptb-xl"],
+                       "source": ["georgia", "georgia", "cpsc", "cpsc", "ptbxl"],
+                       "dx": ["429622005", "426761007", "429622005,426761007", "164884008", "429622005"]})
+    _, _, m = labels_for(df, sc, True, fixes=(), mask_fixes=("nsr_rhythm",), annotation=False)
+    assert list(m[:, sc.sinus_rhythm]) == [False, True, True, False, True]
+
+
 def test_label_parts_endpoints_match_factor_levels():
     import pandas as pd
     from ecgshift.pipeline import LABEL_PARTS, labels_for, labels_for_parts
