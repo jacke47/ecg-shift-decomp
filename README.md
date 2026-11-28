@@ -40,6 +40,7 @@ python scripts/evaluate_grid.py         # primary tables in results/tables/
 python scripts/evaluate_grid.py --truth own   # sensitivity check in results/tables_own/
 python scripts/run_grid.py --h1 && python scripts/evaluate_h1.py   # H1 one-fix-at-a-time suite
 python scripts/make_figures.py          # figures in results/figures/ (PDF + PNG)
+python scripts/residual_by_class.py     # per-class split of the unexplained gap
 
 # a single run; note the '=': factor strings start with '-'
 python -m ecgshift.train --factors=AL- --target ptbxl --seed 0
