@@ -61,8 +61,9 @@ python -m ecgshift.train --factors=AL- --target ptbxl --seed 0
 * **Ground truth.** The primary analysis scores every configuration against the fully fixed
   labels, so the label factor measures how much better the *model* gets, not how much easier
   the answer key becomes. Scoring each configuration against its own labels (`--truth own`)
-  is kept as a sensitivity check: it inflates the label effect on CPSC (AUROC/F1, where the
-  effect vanishes under fixed truth) and on the PTB-XL Challenge metric (0.23 vs 0.18).
+  is kept as a sensitivity check: it inflates the label effect (Shapley value of L, mean of
+  3 seeds) on CPSC AUROC (0.023 own vs 0.005 fixed) and F1 (0.055 vs −0.006, not significant
+  under fixed truth in any seed) and on the PTB-XL Challenge metric (0.44 vs 0.38).
   Decision thresholds always come from each run's own training labels.
 
 ## Data
@@ -114,7 +115,10 @@ rather than being counted as negatives.
   pacing, junctional rhythms, ...; `UNSCORED_RHYTHM_CODES`) counts as a rhythm label. A first
   version counted scored findings only (7,308 records); it left 605 of the held-out-CPSC model's
   625 NSR false positives on records with only unscored diagnoses, found by
-  `scripts/residual_by_class.py`.
+  `scripts/residual_by_class.py`. Widening the mask roughly doubled the label effect on the
+  held-out-PTB-XL Challenge metric (Shapley value of L 0.18 → 0.38 of a 0.81 gap; unexplained
+  0.57 → 0.38) and raised it on Georgia (0.12 → 0.17); NSR dropped out of CPSC's largest
+  unexplained classes.
 * **Annotation masks must count fixed labels.** The masks are built from the labels as
   distributed, where PTB-XL has no PVC; with the `pvc` fix on, PTB-XL now counts as
   annotating PVC, otherwise the 751 remapped labels were masked back out of the loss.
