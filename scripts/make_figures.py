@@ -9,6 +9,7 @@ Writes one PDF (vector, for the report) and one PNG (for a quick look) per figur
   fig3_h2        H2: acquisition vs low-QRS-voltage AUROC, and CODE-15% AUROC
   fig4_h3        H3: fraction of the gap closed by test-time rate correction
   fig5_h5        H5: source-probe AUROC vs AUROC gap, within and across targets
+  fig6_residual  per-class split of the unexplained gap (needs residual_by_class.py)
 """
 
 from __future__ import annotations
@@ -227,13 +228,49 @@ def fig_h5(T, out, metric="auroc"):
     _save(fig, out, "fig5_h5")
 
 
+# Classes whose labeling convention differs across sources in ways the label factor does not fix
+# (README, "Data notes"): CPSC's Brady vs others' SB, Ningbo's AFL covering AF, Georgia's QT threshold.
+CONVENTION = {("cpsc", "Brady"), ("ningbo", "AFL"), ("georgia", "LQT")}
+
+
+def fig_residual(T, out, top=5):
+    """Per-class split of the unexplained gap (ALP gap = mean of per-class gaps over the label set)."""
+    r = pd.read_csv(T / "residual_per_class.csv")
+    fig, axes = plt.subplots(2, 5, figsize=(7.2, 3.6))
+    for row, m in enumerate(("auroc", "f1")):
+        for ax, t in zip(axes[row], TARGETS):
+            x = r[(r.metric == m) & (r.target == t)].sort_values("contrib_unexpl", ascending=False)
+            head, rest = x.head(top), x.iloc[top:]
+            names = list(head.label.str.split("|").str[0]) + [f"{len(rest)} others"]
+            vals = list(head.contrib_unexpl) + [rest.contrib_unexpl.sum()]
+            cols = [C["L"] if (t, l) in CONVENTION else C["unexplained"] for l in head.label] + ["#e6e6e6"]
+            y = np.arange(len(vals))[::-1]
+            ax.barh(y, vals, height=0.7, color=cols, edgecolor="white", lw=0.8, zorder=2)
+            tot = x.contrib_unexpl.sum()
+            for yi, v in zip(y, vals):
+                ax.text(max(v, 0), yi, f" {v / tot:.0%}", va="center", ha="left", fontsize=6.5, color=INK2)
+            ax.set_yticks(y, names, fontsize=6.8); ax.tick_params(axis="y", length=0)
+            ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(2)); _grid(ax); _zero(ax)
+            ax.margins(x=0.32)
+            if row == 0:
+                ax.set_title(TNAME[t], loc="left")
+        axes[row][0].annotate(MNAME[m], (-0.85, 0.5), xycoords="axes fraction", rotation=90,
+                              va="center", ha="center", fontsize=8.5)
+    fig.supxlabel("Contribution to the unexplained gap (label = share of it)", fontsize=8, y=0.01)
+    hd = [plt.Rectangle((0, 0), 1, 1, color=C["L"]), plt.Rectangle((0, 0), 1, 1, color=C["unexplained"])]
+    fig.legend(hd, ["Known cross-source labeling difference", "Other diagnosis"], loc="upper center",
+               ncol=2, bbox_to_anchor=(0.5, 1.04))
+    fig.tight_layout(w_pad=0.4, h_pad=0.8)
+    _save(fig, out, "fig6_residual")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tables", type=Path, default=ROOT / "results" / "tables")
     ap.add_argument("--out", type=Path, default=ROOT / "results" / "figures")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
-    for f in (fig_shapley, fig_h1, fig_h2, fig_h3, fig_h5):
+    for f in (fig_shapley, fig_h1, fig_h2, fig_h3, fig_h5, fig_residual):
         f(a.tables, a.out)
 
 
