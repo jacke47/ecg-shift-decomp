@@ -62,8 +62,8 @@ python -m ecgshift.train --factors=AL- --target ptbxl --seed 0
   labels, so the label factor measures how much better the *model* gets, not how much easier
   the answer key becomes. Scoring each configuration against its own labels (`--truth own`)
   is kept as a sensitivity check: it inflates the label effect (Shapley value of L, mean of
-  3 seeds) on CPSC AUROC (0.023 own vs 0.005 fixed) and F1 (0.055 vs −0.006, not significant
-  under fixed truth in any seed) and on the PTB-XL Challenge metric (0.44 vs 0.38).
+  3 seeds) on CPSC AUROC (0.021 own vs −0.001 fixed) and F1 (0.054 vs −0.012) and on the
+  PTB-XL Challenge metric (0.46 vs 0.40).
   Decision thresholds always come from each run's own training labels.
 
 ## Data
@@ -100,7 +100,8 @@ rather than being counted as negatives.
   are ~2× those of the Challenge sources in limb leads (~1.6× precordial); we do not rescale,
   since that difference is part of what the acquisition factor measures.
 * **PTB-XL label mapping** (`labels/ptbxl.py`). Recovered from co-occurrence, it shows that
-  SCP `PVC` was mapped to an unscored code, and NSR was assigned from the diagnostic statement
+  SCP `PVC` was mapped to an unscored code ("ventricular ectopics"; CPSC 2018's PVC class
+  landed on the same code, so the `pvc` fix remaps both), and NSR was assigned from the diagnostic statement
   `NORM` as well as the rhythm statement `SR`: 1,310 records have NORM without SR, including
   37 with AF and 1,013 with another sinus rhythm (SB, STach, sinus arrhythmia).
 * **NSR means different things across sources** (`pipeline/factors.py`, mask fix `nsr_rhythm`).
@@ -118,10 +119,16 @@ rather than being counted as negatives.
   `scripts/residual_by_class.py`. Widening the mask roughly doubled the label effect on the
   held-out-PTB-XL Challenge metric (Shapley value of L 0.18 → 0.38 of a 0.81 gap; unexplained
   0.57 → 0.38) and raised it on Georgia (0.12 → 0.17); NSR dropped out of CPSC's largest
-  unexplained classes.
+  unexplained classes. (These numbers predate the CPSC 2018 PVC fix.)
+* **CPSC 2018 PVC.** CPSC 2018's 700 PVC records carry only the unscored "ventricular
+  ectopics" code, so with labels off they are PVC negatives. Extending the `pvc` fix to them
+  changed CPSC's answer key (Challenge gap 0.245 → 0.184, AUROC gap 0.041 → 0.037) and
+  raised the pooled model's CPSC PVC AUROC from 0.69 (labels off) to 0.82 (labels on). The
+  other targets' gaps are unchanged and no hypothesis verdict changed.
 * **Annotation masks must count fixed labels.** The masks are built from the labels as
-  distributed, where PTB-XL has no PVC; with the `pvc` fix on, PTB-XL now counts as
-  annotating PVC, otherwise the 751 remapped labels were masked back out of the loss.
+  distributed, where PTB-XL and CPSC 2018 have no PVC; with the `pvc` fix on, both count as
+  annotating PVC, otherwise the remapped labels (751 PTB-XL, 700 CPSC 2018) were masked back
+  out of the loss.
 * **H1 one-fix-at-a-time** (`scripts/run_grid.py --h1`, `scripts/evaluate_h1.py`): each part
   of the label factor (`LABEL_PARTS`: the four PTB-XL fixes, `nsr_rhythm`, `annotation`) is
   switched on alone for the pooled and held-out-PTB-XL models (A and P off), and scored
