@@ -104,8 +104,24 @@ def test_pvc_fix_survives_annotation_mask():
     from ecgshift.pipeline.factors import annotation_mask
     sc = ScoredClasses.from_eval_dir(Path(__file__).resolve().parents[1] / "third_party" / "evaluation-2021")
     j = int(np.flatnonzero(sc.encode([PVC_SCORED]))[0])
-    subs = pd.Series(["ptb-xl", "georgia"])
+    subs = pd.Series(["ptb-xl", "georgia", "cpsc_2018"])
     assert not annotation_mask(sc, subs)[0, j]                       # as distributed: PTB-XL never labels PVC
+    assert not annotation_mask(sc, subs)[2, j]                       # nor does CPSC 2018
     m = annotation_mask(sc, subs, fixes=("pvc",))
-    assert m[0, j] and m[1, j]
+    assert m[0, j] and m[1, j] and m[2, j]
     assert (np.delete(m, j, 1) == np.delete(annotation_mask(sc, subs), j, 1)).all()
+
+
+def test_pvc_fix_remaps_cpsc2018_ventricular_ectopics():
+    import pandas as pd
+    from ecgshift.labels.ptbxl import PVC_SCORED, VENTRICULAR_ECTOPICS, apply_fixes
+    df = pd.DataFrame({"subsource": ["cpsc_2018", "cpsc_2018", "georgia"],
+                       "source": ["cpsc", "cpsc", "georgia"],
+                       "dx": [VENTRICULAR_ECTOPICS, "164889003", VENTRICULAR_ECTOPICS],
+                       "ptbxl_scp_codes": [None, None, None], "ptbxl_validated_by_human": [None] * 3,
+                       "ptbxl_in_meta": [None] * 3})
+    out = apply_fixes(df, ("pvc",))
+    assert PVC_SCORED in out.dx.iloc[0].split(",")        # CPSC 2018 PVC restored
+    assert out.dx.iloc[1] == "164889003"                  # other CPSC 2018 records unchanged
+    assert out.dx.iloc[2] == VENTRICULAR_ECTOPICS         # other sources unchanged
+    assert apply_fixes(df, ("nsr",)).dx.iloc[0] == VENTRICULAR_ECTOPICS

@@ -12,6 +12,9 @@ so the H1 case study can apply them one at a time:
               ("not applicable") and are never dropped.
   pvc         map SCP "PVC" to the scored PVC code. The Challenge mapped it to the
               unscored "ventricular ectopics" code, so PTB-XL never shows PVC.
+              CPSC 2018 has the same problem: its PVC class (700 records) was also
+              converted to "ventricular ectopics", so with this fix those records get
+              the scored PVC code too (see `apply_fixes`; not a PTB-XL fix strictly).
   nsr         assign NSR only from the rhythm statement "SR". The Challenge also
               assigned it from the diagnostic statement "NORM" (normal ECG), which
               labels e.g. sinus bradycardia, sinus tachycardia and even AF records
@@ -31,6 +34,8 @@ FIXES = ("validated", "likelihood", "pvc", "nsr")
 
 NSR = "426783006"
 PVC_SCORED = "427172004"
+VENTRICULAR_ECTOPICS = "164884008"     # unscored; CPSC 2018's and PTB-XL's PVC landed here
+PVC_REMAP_SUBSOURCES = ("ptb-xl", "cpsc_2018")   # subsources the pvc fix gives scored PVC
 
 # Recovered SCP -> SNOMED mapping, scored groups only.
 SCP_TO_SNOMED: dict[str, str] = {
@@ -65,7 +70,8 @@ def fix_codes(codes: set[str], scp: dict[str, float], fixes: set[str]) -> set[st
 def apply_fixes(df: pd.DataFrame, fixes: set[str] | tuple[str, ...]) -> pd.DataFrame:
     """Return a copy of the index with PTB-XL dx codes fixed and records filtered.
 
-    Rows from other subsources are returned unchanged.
+    Rows from other subsources are returned unchanged, except that the "pvc" fix also
+    adds the scored PVC code to CPSC 2018 records coded "ventricular ectopics".
     """
     fixes = set(fixes)
     unknown = fixes - set(FIXES)
@@ -85,4 +91,8 @@ def apply_fixes(df: pd.DataFrame, fixes: set[str] | tuple[str, ...]) -> pd.DataF
         for dx, scp in zip(df.loc[keep_ptb, "dx"], df.loc[keep_ptb, "ptbxl_scp_codes"])
     ]
     df.loc[keep_ptb, "dx"] = new_dx
+    if "pvc" in fixes:
+        cpsc = (df["subsource"] == "cpsc_2018") & df["dx"].map(
+            lambda s: VENTRICULAR_ECTOPICS in s.split(","))
+        df.loc[cpsc, "dx"] = df.loc[cpsc, "dx"].map(lambda s: ",".join(sorted(set(s.split(",")) | {PVC_SCORED})))
     return df[~drop]

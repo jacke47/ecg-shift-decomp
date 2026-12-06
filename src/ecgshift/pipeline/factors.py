@@ -29,7 +29,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from ..labels.ptbxl import FIXES, PVC_SCORED, apply_fixes
+from ..labels.ptbxl import FIXES, PVC_REMAP_SUBSOURCES, PVC_SCORED, apply_fixes
 from ..labels.scored import ScoredClasses
 
 CODE15_GROUPS = {"IAVB", "CRBBB|RBBB", "CLBBB|LBBB", "SB", "STach", "AF"}
@@ -105,12 +105,14 @@ def annotation_mask(sc: ScoredClasses, subsources: pd.Series, fixes=()) -> np.nd
 
     The table comes from the labels as distributed, so it must also count groups that a
     label fix creates: with the "pvc" fix PTB-XL annotates premature ventricular
-    contractions (its SCP PVC statement was mapped to an unscored code). Without this the
+    contractions (its SCP PVC statement was mapped to an unscored code), and so does CPSC 2018
+    (its PVC class landed on the same unscored code). Without this the
     remapped PVC labels would be masked straight back out of the loss.
     """
     table = {s: sc.annotated(s) for s in sc.counts.columns}
     if "pvc" in fixes:
-        table["ptb-xl"] = table["ptb-xl"] | sc.encode([PVC_SCORED]).astype(bool)
+        for sub in PVC_REMAP_SUBSOURCES:
+            table[sub] = table[sub] | sc.encode([PVC_SCORED]).astype(bool)
     code15 = np.array([a in CODE15_GROUPS for a in sc.abbrevs])
     table["code15"] = code15
     return np.stack([table[s] for s in subsources])
