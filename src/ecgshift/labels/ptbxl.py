@@ -6,7 +6,7 @@ statement below implies its SNOMED code with P = 1.000). Four fixes, each switch
 so the H1 case study can apply them one at a time:
 
   validated   drop records whose report was never validated by a human
-              (validated_by_human == False; 5,719 of 21,736 records)
+              (validated_by_human == False; 5,743 of the 21,799 records in the metadata)
   likelihood  drop a diagnostic label whose only supporting statements have
               likelihood < 100. Rhythm and form statements carry likelihood 0
               ("not applicable") and are never dropped.
