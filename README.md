@@ -57,7 +57,8 @@ python -m ecgshift.train --factors=AL- --target ptbxl --seed 0
   4 pooled + 40 LODO models per seed, 3 seeds (0, 1, 2).
 * For a given T the evaluation label set is fixed across configurations (annotated by T and by
   a training source, ≥10 test positives), so Shapley shares over the 8 gaps are well defined.
-* CODE-15% is scored by every model as an external test set (absolute scores only).
+* CODE-15% is scored by every pooled model (4 configurations × 3 seeds) as an external test set
+  (absolute scores only; no model trains on it).
 * **Ground truth.** The primary analysis scores every configuration against the fully fixed
   labels, so the label factor measures how much better the *model* gets, not how much easier
   the answer key becomes. Scoring each configuration against its own labels (`--truth own`)
